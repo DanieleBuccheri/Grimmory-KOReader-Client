@@ -7,8 +7,6 @@ local UIManager = require("ui/uimanager")
 local Event = require("ui/event")
 local T = require("ffi/util").template
 local Math = require("optmath")
-local http = require("socket.http")
-local ltn12 = require("ltn12")
 local json = require("json")
 local logger = require("logger")
 local _ = require("gettext")
@@ -52,16 +50,6 @@ local function reconcilePluginPair()
     return true -- clean source/development layouts may omit the companion
 end
 
--- 3s per-socket-operation bound (DL-004). Without it the pull GET inherits
--- luasocket's 60s default and freezes book-open against an unreachable server.
-local SYNC_TIMEOUT_SECS = 3
-
-local function timedTCP()
-    local s = require("socket").tcp()
-    s:settimeout(SYNC_TIMEOUT_SECS)
-    return s
-end
-
 -- ─── Module-level HTTP (runs in the async child or, in tests, inline) ──
 -- These take every input as an argument and touch no `self`, so they are
 -- safe to call from a forked subprocess. The parent owns all settings/queue
@@ -91,43 +79,7 @@ local function normalizeFileType(file_type, path)
     return ext and EXTENSION_TYPES[ext:lower()] or nil
 end
 
-local function requestFunction(server_url)
-    if server_url:match("^https://") then
-        local ok_ssl, ssl_https = pcall(require, "ssl.https")
-        if ok_ssl then return ssl_https.request end
-    end
-    return http.request
-end
-
--- Raw request result. A nil code is a network/transport failure, not an HTTP
--- response. Keeping that distinction is what lets refresh preserve valid
--- credentials during timeouts and server outages.
-local function httpRequest(server_url, path, method, token, body)
-    local sink = {}
-    local headers = {}
-    if token and token ~= "" then
-        headers["Authorization"] = "Bearer " .. token
-    end
-    if body then
-        headers["Content-Type"] = "application/json"
-        headers["Content-Length"] = tostring(#body)
-    end
-    local ok_req, code = pcall(function()
-        local dummy, c = requestFunction(server_url){
-            url = server_url .. path,
-            method = method,
-            headers = headers,
-            source = body and ltn12.source.string(body) or nil,
-            sink = ltn12.sink.table(sink),
-            create = timedTCP,
-        }
-        return c
-    end)
-    if not ok_req then
-        return { code = nil, body = "", transport_error = tostring(code) }
-    end
-    return { code = tonumber(code), body = table.concat(sink) }
-end
+local httpRequest = Wire.request
 
 local function isDefinitiveRefreshRejection(code)
     return code == 400 or code == 401 or code == 403

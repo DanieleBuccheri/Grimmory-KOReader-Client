@@ -7,6 +7,11 @@ release.
 
 ## [Unreleased]
 
+- Fixed `https://` server URLs. Login, library browsing, downloads, and sync
+  now connect over TLS. Before this fix, the library plugin sent plaintext
+  HTTP to the HTTPS port, so a reverse proxy answered with an error such as
+  `HTTP 404`. Progress, annotation, and reading-session sync over HTTPS failed
+  as a network error.
 - Corrected release, installation, update, security, and changelog guidance to
   reflect the public v2.0.0 release and its exact two-plugin asset set.
 - Refreshed the complete documentation set with a clearer two-plugin versioning

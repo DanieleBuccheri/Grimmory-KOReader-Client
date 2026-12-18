@@ -27,7 +27,7 @@ local function purge_plugin_modules()
             end
         end
         if key:match("^ui/") or key:match("^ffi/") or key:match("^socket") or
-           key:match("^libs/") then
+           key:match("^libs/") or key:match("^ssl") then
             package.loaded[key] = nil
         end
     end
@@ -49,6 +49,21 @@ end
 function spec_helper.start_http_fixture(spec_table)
     local http_fixture = require("http_fixture")
     return http_fixture.start(spec_table)
+end
+
+-- Stands in for LuaSec's ssl.https, which CI does not install. It keeps the
+-- LuaSec request contract (no custom `create`, socket timeout read from
+-- https.TIMEOUT) and relays the request to a plain-HTTP fixture.
+function spec_helper.install_fake_luasec()
+    local fake = { TIMEOUT = 60, timeouts_seen = {} }
+    function fake.request(req)
+        if req.create then return nil, "create function not permitted" end
+        table.insert(fake.timeouts_seen, fake.TIMEOUT)
+        req.url = req.url:gsub("^https://", "http://")
+        return require("socket.http").request(req)
+    end
+    package.loaded["ssl.https"] = fake
+    return fake
 end
 
 spec_helper.virtual_clock = nil

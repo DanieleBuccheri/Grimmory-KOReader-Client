@@ -38,6 +38,22 @@ local function timedTCP()
     return s
 end
 
+-- LuaSec refuses a custom `create` and reads its socket timeout from the
+-- module field https.TIMEOUT, so the HTTPS path sets that field for the call.
+local function sendRequest(req)
+    if not req.url:match("^https://") then
+        req.create = timedTCP
+        return http.request(req)
+    end
+    local https = require("ssl.https")
+    local default_timeout = https.TIMEOUT
+    https.TIMEOUT = SOCKET_TIMEOUT_SECS
+    local ok, result, code, headers = pcall(https.request, req)
+    https.TIMEOUT = default_timeout
+    if not ok then error(result, 0) end
+    return result, code, headers
+end
+
 local function redactToken(url)
     return (url:gsub("token=[^&]+", "token=REDACTED"))
 end
@@ -343,14 +359,13 @@ function GrimmoryApi:post(url, body, token)
         headers["Authorization"] = "Bearer " .. token
     end
 
-    local _, code, response_headers = http.request{
+    local _, code, response_headers = sendRequest{
         url = url,
         method = "POST",
         headers = headers,
         source = ltn12.source.string(request_body),
         sink = ltn12.sink.table(response_body),
         redirect = false,
-        create = timedTCP,
     }
 
     local raw = table.concat(response_body)
@@ -381,13 +396,12 @@ function GrimmoryApi:get(url, token)
         headers["Authorization"] = "Bearer " .. token
     end
 
-    local _, code, response_headers = http.request{
+    local _, code, response_headers = sendRequest{
         url = url,
         method = "GET",
         headers = headers,
         sink = ltn12.sink.table(response_body),
         redirect = false,
-        create = timedTCP,
     }
 
     local raw = table.concat(response_body)
@@ -637,11 +651,10 @@ function GrimmoryApi:downloadCover(server_url, book_id, cover_updated_on, token,
         return nil, "Cannot write: " .. tostring(open_err)
     end
 
-    local _, code = http.request{
+    local _, code = sendRequest{
         url = url,
         sink = ltn12.sink.file(f),
         redirect = false,
-        create = timedTCP,
     }
 
     if code ~= 200 then
@@ -724,7 +737,7 @@ function GrimmoryApi:downloadBook(server_url, book_id, token, dest_path,
 
     logger.dbg("Grimmory: downloading book", book_id, "to", dest_path)
 
-    local _, code = http.request{
+    local _, code = sendRequest{
         url = url,
         method = "GET",
         headers = {
@@ -732,7 +745,6 @@ function GrimmoryApi:downloadBook(server_url, book_id, token, dest_path,
         },
         sink = ltn12.sink.file(f),
         redirect = false,
-        create = timedTCP,
     }
 
     if code ~= 200 then

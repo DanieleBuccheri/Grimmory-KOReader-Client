@@ -68,6 +68,28 @@ describe("GrimmoryApi", function()
                 "refresh tokens must not be written to KOReader's debug log")
         end)
 
+        it("logs in over TLS through LuaSec for an https server URL", function()
+            fixture = spec_helper.start_http_fixture({
+                {
+                    method = "POST",
+                    path = "/api/v1/auth/login",
+                    status = 200,
+                    headers = { ["Content-Type"] = "application/json" },
+                    body_file = "login_ok.json",
+                    repeat_ = 1,
+                },
+            })
+            local luasec = spec_helper.install_fake_luasec()
+            local https_url = fixture.base_url():gsub("^http://", "https://")
+            local token, refresh, err = GrimmoryApi:login(https_url, "user", "pass")
+            assert.is_nil(err, tostring(err))
+            assert.equals("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0dXNlciJ9.stub", token)
+            assert.equals("refresh-stub-token-abc123", refresh)
+            assert.same({ 10 }, luasec.timeouts_seen)
+            assert.equals(60, luasec.TIMEOUT,
+                "the API timeout must not leak into other LuaSec users")
+        end)
+
         it("surfaces a typed error on 401", function()
             fixture = spec_helper.start_http_fixture({
                 {

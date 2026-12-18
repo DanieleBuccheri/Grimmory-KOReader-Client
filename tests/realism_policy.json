@@ -113,10 +113,18 @@
     {
       "id": "api-wire-contract-unit",
       "files": ["tests/api_spec.lua"],
-      "expectedCases": 32,
-      "caseSetSha256": "81a6ee044080c6d4251d577b13498a32a54f9879838df08f7979a18522757489",
+      "expectedCases": 33,
+      "caseSetSha256": "cc44e513c38744a927278036609764222d6b8cd6ef8b131b1a135c72fcfa4c91",
       "class": "pure-logic-not-epub-dependent",
       "rationale": "These cases pin URL normalization, HTTP framing, DTO parsing, error typing, and byte streaming; they do not claim that canned bytes form a readable EPUB."
+    },
+    {
+      "id": "sync-wire-transport-unit",
+      "files": ["tests/wire_spec.lua"],
+      "expectedCases": 1,
+      "caseSetSha256": "792603b165432982ffa7296d66b3066adee35503153a8033a3d53cefad884fae",
+      "class": "pure-logic-not-epub-dependent",
+      "rationale": "These cases pin the sync transport framing and its TLS path; they do not read books or documents."
     },
     {
       "id": "async-queue-unit",

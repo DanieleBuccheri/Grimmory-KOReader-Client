@@ -6,6 +6,8 @@ local ltn12 = require("ltn12")
 local json = require("json")
 
 local Wire = {}
+-- 3s per-socket-operation bound (DL-004). Without it the pull GET inherits
+-- luasocket's 60s default and freezes book-open against an unreachable server.
 local TIMEOUT_SECS = 3
 local REFRESH_AFTER_SECS = 50 * 60
 
@@ -15,15 +17,26 @@ local function timedTCP()
     return socket
 end
 
-local function requestFunction(server_url)
-    if server_url:match("^https://") then
-        local ok, https = pcall(require, "ssl.https")
-        if ok then return https.request end
+-- LuaSec refuses a custom `create` and reads its socket timeout from the
+-- module field https.TIMEOUT, so the HTTPS path sets that field for the call.
+local function send(req)
+    if not req.url:match("^https://") then
+        req.create = timedTCP
+        return http.request(req)
     end
-    return http.request
+    local https = require("ssl.https")
+    local default_timeout = https.TIMEOUT
+    https.TIMEOUT = TIMEOUT_SECS
+    local ok, result, code = pcall(https.request, req)
+    https.TIMEOUT = default_timeout
+    if not ok then error(result, 0) end
+    return result, code
 end
 
-local function request(server_url, path, method, token, body)
+-- Raw request result. A nil code is a network/transport failure, not an HTTP
+-- response. Keeping that distinction is what lets refresh preserve valid
+-- credentials during timeouts and server outages.
+function Wire.request(server_url, path, method, token, body)
     local sink, headers = {}, {}
     if token and token ~= "" then headers.Authorization = "Bearer " .. token end
     if body ~= nil then
@@ -31,13 +44,12 @@ local function request(server_url, path, method, token, body)
         headers["Content-Length"] = tostring(#body)
     end
     local ok, code = pcall(function()
-        local _, status = requestFunction(server_url){
+        local _, status = send{
             url = server_url .. path,
             method = method,
             headers = headers,
             source = body and ltn12.source.string(body) or nil,
             sink = ltn12.sink.table(sink),
-            create = timedTCP,
         }
         return status
     end)
@@ -51,7 +63,7 @@ local function refresh(server_url, credentials)
     if not credentials.refresh_token or credentials.refresh_token == "" then
         return false, "no-refresh-token"
     end
-    local response = request(server_url, "/api/v1/auth/refresh", "POST", nil,
+    local response = Wire.request(server_url, "/api/v1/auth/refresh", "POST", nil,
         json.encode({ refreshToken = credentials.refresh_token }))
     if response.code ~= 200 then
         if response.code == 400 or response.code == 401 or response.code == 403 then
@@ -87,13 +99,13 @@ function Wire.requestWithAuth(server_url, credentials, path, method, body)
         return { code = nil, body = "", auth_error = "no-token", auth = credentials }
     end
 
-    local response = request(server_url, path, method, credentials.token, body)
+    local response = Wire.request(server_url, path, method, credentials.token, body)
     if response.code == 401 and credentials.refresh_token then
         local ok, err = refresh(server_url, credentials)
         if not ok then
             return { code = 401, body = response.body, auth_error = err, auth = credentials }
         end
-        response = request(server_url, path, method, credentials.token, body)
+        response = Wire.request(server_url, path, method, credentials.token, body)
     end
     response.auth = credentials
     return response
